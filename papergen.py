@@ -209,7 +209,10 @@ TITLE hanzi: {data['title_hanzi']}
 
 Typography must be crisp and highly legible, like a well-typeset print \
 worksheet -- not decorative, not painterly, no photo background, no \
-texture besides a very subtle paper grain."""
+texture besides a very subtle paper grain. Do NOT underline any text -- \
+no underlines under the pinyin, the hanzi, or the English translation, \
+and no horizontal rule lines separating the blocks. Distinguish rows \
+using font size, weight, and color only."""
 
 
 def _openai_generate_image(prompt: str) -> bytes:
