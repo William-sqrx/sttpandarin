@@ -182,16 +182,23 @@ def _build_render_prompt(data: dict) -> str:
         for i, ln in enumerate(data["lines"])
     )
     return f"""\
-Design a clean, minimal Chinese-learning study card as a portrait poster, \
-matching a real printed worksheet: soft warm cream/off-white paper \
-background, generous padding, everything centered.
+Design a clean, minimal Chinese-learning study card as a portrait poster: \
+soft warm cream/off-white paper background, generous padding, everything \
+centered.
+
+The ONLY separation between text blocks is empty vertical whitespace. Do \
+NOT draw any lines anywhere in the image -- no underlines, no horizontal \
+rules, no dividers, no borders, no table grid, no boxes, no ruled/lined \
+paper texture. The background is a single flat plain color with nothing \
+on it but the text itself.
 
 TITLE block at the top:
 - Small grey pinyin syllable centered directly above each title hanzi character.
 - Below that, the title hanzi in large bold black characters, evenly spaced.
 
 Then, for EACH line of the poem below, repeat this exact 3-row layout as \
-its own block, with clear vertical spacing between blocks:
+its own block, separated from neighboring blocks by blank space only \
+(never a line):
 - Row A: small grey pinyin syllables (with tone marks) in a clean sans-serif \
 font, each syllable centered directly above its matching hanzi character.
 - Row B: the hanzi characters directly below, large, bold, black, evenly \
@@ -208,11 +215,11 @@ TITLE hanzi: {data['title_hanzi']}
 {lines_block}
 
 Typography must be crisp and highly legible, like a well-typeset print \
-worksheet -- not decorative, not painterly, no photo background, no \
-texture besides a very subtle paper grain. Do NOT underline any text -- \
-no underlines under the pinyin, the hanzi, or the English translation, \
-and no horizontal rule lines separating the blocks. Distinguish rows \
-using font size, weight, and color only."""
+piece -- not decorative, not painterly, no photo background, no texture \
+besides a very subtle paper grain. Rows are distinguished only by font \
+size, weight, and color -- never by a line, rule, underline, or border. \
+Final check before rendering: the image must contain ZERO straight lines \
+of any kind other than the strokes of the characters themselves."""
 
 
 def _openai_generate_image(prompt: str) -> bytes:
