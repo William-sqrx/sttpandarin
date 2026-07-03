@@ -21,11 +21,13 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -335,11 +337,18 @@ async def papergen_job_image(job_id: str, request: Request) -> Response:
         raise HTTPException(409, "image not ready")
     title = (job.extracted or {}).get("title_hanzi") or job.id
     safe = "".join(c for c in title if c not in '\\/:*?"<>|').strip() or job.id
+    # Content-Disposition is a latin-1 header -- hanzi/pinyin titles don't fit,
+    # so ship an ASCII-safe fallback name plus an RFC 5987 UTF-8 filename*.
+    ascii_name = re.sub(r"[^A-Za-z0-9 _.-]", "_", safe).strip("_ ") or job.id
+    encoded = quote(f"{safe}.png")
     return Response(
         content=job.image_path.read_bytes(),
         media_type="image/png",
         headers={
             "Cache-Control": "no-store",
-            "Content-Disposition": f'inline; filename="{safe}.png"',
+            "Content-Disposition": (
+                f'inline; filename="{ascii_name}.png"; '
+                f"filename*=UTF-8''{encoded}"
+            ),
         },
     )
