@@ -871,3 +871,6 @@ app.include_router(imagegen.router)
 import soundmap  # noqa: E402
 app.include_router(soundmap.router)
 
+import papergen  # noqa: E402
+app.include_router(papergen.router)
+

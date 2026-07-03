@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Studio — Chinesely</title>
+<link rel="stylesheet" href="/static/papergen.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Paper studio</h1>
+  <div class="meta">
+    <span id="openai-status" class="badge">OpenAI: …</span>
+    <a class="back" href="/">← back</a>
+  </div>
+</header>
+
+<main>
+  <p class="legend">
+    Drop in one or more screenshots of a Chinese lyric/poem card (pinyin above
+    hanzi, English translation below each line). Each one is read by
+    <strong id="vision-model-name">OpenAI</strong> and redrawn as a clean study
+    "paper" by <strong id="image-model-name">gpt-image-1.5</strong> — all UI
+    chrome (usernames, buttons, counts) is stripped out. Runs happen in the
+    background, so you can drop in a batch and come back for the downloads.
+  </p>
+
+  <section class="card">
+    <div class="drop-zone" id="drop-zone">
+      <div class="drop-placeholder">
+        Drop screenshots here, or <label for="file-input" class="link">browse</label>
+        <div class="muted small">Multiple files supported</div>
+      </div>
+      <input type="file" id="file-input" accept="image/*" multiple hidden>
+    </div>
+  </section>
+
+  <div class="results-toolbar" id="results-toolbar" hidden>
+    <span class="muted small" id="results-count"></span>
+    <button class="btn ghost small" id="download-all-btn">Download all</button>
+  </div>
+
+  <section class="jobs-grid" id="jobs-grid"></section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<template id="job-template">
+  <div class="job-card">
+    <div class="job-thumb-wrap">
+      <img class="job-thumb source" alt="source screenshot">
+      <img class="job-thumb result" alt="generated paper" hidden>
+      <div class="job-overlay">
+        <div class="spinner"></div>
+        <div class="job-status-text"></div>
+      </div>
+    </div>
+    <div class="job-footer">
+      <span class="job-name"></span>
+      <a class="btn small download-btn" hidden download>Download</a>
+    </div>
+  </div>
+</template>
+
+<script src="/static/papergen.js"></script>
+</body>
+</html>
