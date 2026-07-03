@@ -18,11 +18,12 @@
 <main>
   <p class="legend">
     Drop in one or more screenshots of a Chinese lyric/poem card (pinyin above
-    hanzi, English translation below each line). Each one is read by
-    <strong id="vision-model-name">OpenAI</strong> and redrawn as a clean study
-    "paper" by <strong id="image-model-name">gpt-image-1.5</strong> — all UI
-    chrome (usernames, buttons, counts) is stripped out. Runs happen in the
-    background, so you can drop in a batch and come back for the downloads.
+    hanzi, English translation below each line). Each one is transcribed by
+    <strong id="vision-model-name">OpenAI</strong> — all UI chrome (usernames,
+    buttons, counts) is stripped out — then redrawn as a clean study "paper"
+    by a plain layout script, not an image-generation model, so the text is
+    always exactly what was transcribed. Runs happen in the background, so you
+    can drop in a batch and come back for the downloads.
   </p>
 
   <section class="card">

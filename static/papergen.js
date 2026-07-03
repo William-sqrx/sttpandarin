@@ -7,7 +7,6 @@ const $ = (sel) => document.querySelector(sel);
 const els = {
   openaiStatus: $("#openai-status"),
   visionModelName: $("#vision-model-name"),
-  imageModelName: $("#image-model-name"),
   dropZone: $("#drop-zone"),
   fileInput: $("#file-input"),
   jobsGrid: $("#jobs-grid"),
@@ -41,7 +40,6 @@ async function loadConfig() {
   els.openaiStatus.classList.toggle("ok", !!c.openai_configured);
   els.openaiStatus.classList.toggle("bad", !c.openai_configured);
   els.visionModelName.textContent = c.vision_model;
-  els.imageModelName.textContent = c.image_model;
 }
 
 // ----- Upload --------------------------------------------------------------

@@ -7,9 +7,10 @@ social post format). For each upload the server:
   1. Sends the screenshot to an OpenAI vision model to transcribe the
      title + every line (hanzi, pinyin, English), filtering out
      surrounding social-media UI chrome (usernames, buttons, etc).
-  2. Builds a detailed layout prompt from that structured text and
-     renders it into a clean, minimal study card via OpenAI's
-     image-generation model (gpt-image-1.5 by default).
+  2. Renders that structured text into a clean study card with a plain
+     script (paper_render.py, Pillow-based) -- no image-generation
+     model involved, so the output always contains exactly the
+     transcribed text with no hallucinated lines/borders/extra text.
 
 Generation is asynchronous -- one background-thread job per uploaded
 image, polled via /api/papergen/jobs/{id} -- so many screenshots can be
@@ -33,10 +34,11 @@ import requests
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
+import paper_render
+
 # ----- Config (env-driven) ---------------------------------------------------
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-OPENAI_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1.5")
 OPENAI_VISION_MODEL = os.getenv("OPENAI_VISION_MODEL", "gpt-4o")
 OPENAI_BASE = os.getenv("OPENAI_BASE", "https://api.openai.com/v1")
 
@@ -173,85 +175,6 @@ def _openai_extract(image_bytes: bytes, mime: str) -> dict:
     return data
 
 
-# ----- Step 2: render the paper --------------------------------------------------
-
-def _build_render_prompt(data: dict) -> str:
-    lines_block = "\n".join(
-        f"Line {i + 1} -- pinyin: {ln['pinyin']} | hanzi: {ln['hanzi']} | "
-        f"english: {ln['english']}"
-        for i, ln in enumerate(data["lines"])
-    )
-    return f"""\
-Design a clean, minimal Chinese-learning study card as a portrait poster: \
-soft warm cream/off-white paper background, generous padding, everything \
-centered.
-
-The ONLY separation between text blocks is empty vertical whitespace. Do \
-NOT draw any lines anywhere in the image -- no underlines, no horizontal \
-rules, no dividers, no borders, no table grid, no boxes, no ruled/lined \
-paper texture. The background is a single flat plain color with nothing \
-on it but the text itself.
-
-TITLE block at the top:
-- Small grey pinyin syllable centered directly above each title hanzi character.
-- Below that, the title hanzi in large bold black characters, evenly spaced.
-
-Then, for EACH line of the poem below, repeat this exact 3-row layout as \
-its own block, separated from neighboring blocks by blank space only \
-(never a line):
-- Row A: small grey pinyin syllables (with tone marks) in a clean sans-serif \
-font, each syllable centered directly above its matching hanzi character.
-- Row B: the hanzi characters directly below, large, bold, black, evenly \
-spaced so each character lines up under its pinyin syllable.
-- Row C: the English translation of that line, smaller grey/black italic \
-text, centered below the hanzi row.
-
-Render EXACTLY this text and nothing else -- no logos, no icons, no \
-usernames, no watermark, no decorative borders, no extra commentary:
-
-TITLE pinyin: {data['title_pinyin']}
-TITLE hanzi: {data['title_hanzi']}
-
-{lines_block}
-
-Typography must be crisp and highly legible, like a well-typeset print \
-piece -- not decorative, not painterly, no photo background, no texture \
-besides a very subtle paper grain. Rows are distinguished only by font \
-size, weight, and color -- never by a line, rule, underline, or border. \
-Final check before rendering: the image must contain ZERO straight lines \
-of any kind other than the strokes of the characters themselves."""
-
-
-def _openai_generate_image(prompt: str) -> bytes:
-    if not OPENAI_API_KEY:
-        raise HTTPException(400, "OPENAI_API_KEY not configured on server")
-    headers = {
-        "Authorization": f"Bearer {OPENAI_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    body = {
-        "model": OPENAI_IMAGE_MODEL,
-        "prompt": prompt,
-        "n": 1,
-        "size": "1024x1536",
-        "quality": "high",
-        "output_format": "png",
-    }
-    try:
-        r = requests.post(
-            f"{OPENAI_BASE}/images/generations",
-            headers=headers, json=body, timeout=300,
-        )
-    except requests.RequestException as e:
-        raise HTTPException(502, f"OpenAI request failed: {e}")
-    if r.status_code != 200:
-        raise HTTPException(502, f"OpenAI {r.status_code}: {r.text[:400]}")
-    payload = r.json().get("data") or []
-    if not payload or not payload[0].get("b64_json"):
-        raise HTTPException(502, f"OpenAI returned no image: {r.text[:300]}")
-    return base64.b64decode(payload[0]["b64_json"])
-
-
 # ----- Worker ------------------------------------------------------------------
 
 def _run_job(job: PaperJob, image_bytes: bytes, mime: str) -> None:
@@ -261,8 +184,7 @@ def _run_job(job: PaperJob, image_bytes: bytes, mime: str) -> None:
         job.extracted = data
 
         job.status = "rendering"
-        prompt = _build_render_prompt(data)
-        png = _openai_generate_image(prompt)
+        png = paper_render.render_paper(data)
 
         path = PG_DIR / f"{job.id}.png"
         path.write_bytes(png)
@@ -302,8 +224,8 @@ async def papergen_config(request: Request) -> JSONResponse:
     _auth(request)
     return JSONResponse({
         "openai_configured": bool(OPENAI_API_KEY),
-        "image_model": OPENAI_IMAGE_MODEL,
         "vision_model": OPENAI_VISION_MODEL,
+        "renderer": "script (Pillow, no image-gen model)",
     })
 
 
