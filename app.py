@@ -129,9 +129,16 @@ def _get_job(job_id: str) -> Job:
 
 
 def _prune_old_jobs(max_age_seconds: int = 3600) -> None:
+    """Drop finished jobs an hour after they started. A still-running one is
+    kept whatever its age — a few thousand words takes longer than the hour,
+    and dropping its record would leave the worker with nowhere to report."""
     cutoff = time.time() - max_age_seconds
     with JOBS_LOCK:
-        for jid in [j.id for j in JOBS.values() if j.started_at < cutoff]:
+        stale = [
+            j.id for j in JOBS.values()
+            if j.started_at < cutoff and j.status in ("done", "error")
+        ]
+        for jid in stale:
             JOBS.pop(jid, None)
 
 
