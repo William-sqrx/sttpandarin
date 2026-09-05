@@ -302,3 +302,106 @@ def update_word_fields(
     if not word:
         raise DBError("word not found")
     return word
+
+
+# ----- audio bank (whole-level export + lookup by hanzi) -----
+
+_FN_UNSAFE_RE = None
+
+
+def audio_filename(chinese: str, pinyin: str, used: set[str]) -> str:
+    """`<hanzi>.mp3`, or `<hanzi>_<pinyin>.mp3` when a level holds the same
+    hanzi twice (长 zhǎng / cháng). `used` is mutated, so pass the same set for
+    every file going into one zip."""
+    import re
+    global _FN_UNSAFE_RE
+    if _FN_UNSAFE_RE is None:
+        _FN_UNSAFE_RE = re.compile(r'[\\/:*?"<>|\0]')
+    base = _FN_UNSAFE_RE.sub("_", _norm(chinese)) or "word"
+    name = f"{base}.mp3"
+    if name in used:
+        tone_free = _FN_UNSAFE_RE.sub("_", _norm(pinyin)).replace(" ", "")
+        name = f"{base}_{tone_free}.mp3" if tone_free else name
+        n = 2
+        while name in used:
+            name = f"{base}_{n}.mp3"
+            n += 1
+    used.add(name)
+    return name
+
+
+AUDIO_BATCH = 25
+
+
+def iter_level_audio(level: str):
+    """Every word of one HSK level, in dictionary order, with its MP3 bytes.
+
+    Two passes on purpose: sorting server-side with `audioBlob` projected blows
+    Atlas's 32 MB in-memory sort limit (the blob is ~23 KB a word), so the meta
+    is listed and sorted here, then the audio is pulled in small id batches —
+    bounded memory, whatever the level's size.
+    """
+    meta = list(words_col().find(
+        {"level": int(level)},
+        {"chinese": 1, "pinyin": 1, "english": 1, "indonesian": 1},
+    ))
+    meta.sort(key=lambda d: _norm(d.get("chinese", "")))
+    for i in range(0, len(meta), AUDIO_BATCH):
+        batch = meta[i:i + AUDIO_BATCH]
+        blobs = {
+            d["_id"]: _to_bytes(d.get("audioBlob"))
+            for d in words_col().find(
+                {"_id": {"$in": [d["_id"] for d in batch]}},
+                {"audioBlob": 1},
+            )
+        }
+        for d in batch:
+            yield {
+                "wordId": str(d["_id"]),
+                "chinese": _norm(d.get("chinese", "")),
+                "pinyin": _norm(d.get("pinyin", "")),
+                "english": _norm(d.get("english", "")),
+                "indonesian": _norm(d.get("indonesian", "")),
+                "audio": blobs.get(d["_id"]),
+            }
+
+
+def count_level_words(level: str) -> int:
+    return words_col().count_documents({"level": int(level)})
+
+
+def find_audio_by_chinese(chinese: str) -> dict[str, Any] | None:
+    """Bank lookup for the word-list job: exact hanzi match, lowest level wins
+    (a word in both HSK 3 and 5 is the same recording either way). Returns None
+    when the word is not in the bank or its entry has no audio yet."""
+    text = _strip_parens(_norm(chinese))
+    if not text:
+        return None
+    docs = sorted(
+        words_col().find(
+            {"chinese": text},
+            {"chinese": 1, "pinyin": 1, "english": 1, "level": 1, "audioBlob": 1},
+        ),
+        key=lambda d: d.get("level") or 99,
+    )
+    hit = None
+    readings = set()
+    for doc in docs:
+        audio = _to_bytes(doc.get("audioBlob"))
+        if not audio:
+            continue
+        readings.add(_norm(doc.get("pinyin", "")))
+        if hit is None:
+            hit = {
+                "chinese": _norm(doc.get("chinese", "")),
+                "pinyin": _norm(doc.get("pinyin", "")),
+                "english": _norm(doc.get("english", "")),
+                "level": doc.get("level"),
+                "audio": audio,
+            }
+    if hit:
+        # 长 is cháng in one entry and zhǎng in another — the hanzi alone cannot
+        # say which the caller meant, so the count travels with the hit and the
+        # manifest flags it for a human to check.
+        hit["readings"] = len(readings)
+    return hit

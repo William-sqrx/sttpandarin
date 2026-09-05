@@ -2,7 +2,7 @@
   // Tab switching
   const HSK_PASSWORD = "michelle";
   const tabs = document.querySelectorAll(".tab");
-  const panels = ["words", "exam", "hsk", "fish"];
+  const panels = ["words", "pack", "exam", "hsk", "fish"];
 
   tabs.forEach(t => t.addEventListener("click", () => {
     if (t.dataset.tab === "hsk" && sessionStorage.getItem("hskUnlocked") !== "1") {
@@ -73,7 +73,8 @@
         statusEl.textContent = `Processing ${j.done}/${j.total}` +
           (j.current ? ` — ${j.current}` : "") + ` (${pct}%)`;
       } else if (j.status === "done") {
-        statusEl.textContent = `Done — ${j.done}/${j.total} items. Click below to download.`;
+        const reused = j.reused ? ` (${j.reused} re-used from the HSK bank)` : "";
+        statusEl.textContent = `Done — ${j.done}/${j.total} items${reused}. Click below to download.`;
         dlEl.hidden = false;
         dlEl.href = `/api/jobs/${job_id}/download`;
         dlEl.textContent = `Download ${j.filename}`;
@@ -100,6 +101,36 @@
       document.getElementById("bar-exam"),
       document.getElementById("status-exam"),
       document.getElementById("dl-exam"));
+  });
+
+  // ===== HSK audio pack =====
+  const packLevels = document.getElementById("pack-levels");
+  const packCount  = document.getElementById("pack-count");
+  ["1", "2", "3", "4", "5", "6"].forEach(lv => {
+    const l = document.createElement("label");
+    l.innerHTML = `<input type="checkbox" value="${lv}" checked> HSK ${lv}`;
+    packLevels.appendChild(l);
+  });
+  const packChosen = () =>
+    [...packLevels.querySelectorAll("input:checked")].map(i => i.value);
+
+  fetch("/api/hsk/counts").then(r => r.json()).then(d => {
+    packLevels.querySelectorAll("label").forEach(l => {
+      const lv = l.querySelector("input").value;
+      if (d.counts[lv] != null) l.lastChild.textContent = ` HSK ${lv} (${d.counts[lv]})`;
+    });
+    const update = () => {
+      const n = packChosen().reduce((a, lv) => a + (d.counts[lv] || 0), 0);
+      packCount.textContent = n ? `${n} MP3 files selected` : "Pick at least one level.";
+    };
+    packLevels.addEventListener("change", update);
+    update();
+  }).catch(() => { packCount.textContent = ""; });
+
+  document.getElementById("pack-dl").addEventListener("click", () => {
+    const chosen = packChosen();
+    if (!chosen.length) { packCount.textContent = "Pick at least one level."; return; }
+    window.location.href = "/api/hsk/pack?levels=" + chosen.join(",");
   });
 
   // ===== HSK Browser =====

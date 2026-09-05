@@ -8,9 +8,11 @@ Endpoints:
 - POST /api/exam            → start a "HSK exam → audio pack" job (xlsx upload)
 - GET  /api/jobs/{job_id}   → job progress JSON
 - GET  /api/jobs/{job_id}/download → download zip when ready
+- GET  /api/hsk/pack         → stream the whole HSK audio bank as a zip
 """
 
 import base64
+import csv
 import http.client
 import io
 import json
@@ -32,7 +34,14 @@ except ImportError:
     pass
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import BaseModel
@@ -104,6 +113,7 @@ class Job:
     result_filename: str = "output.zip"
     started_at: float = field(default_factory=time.time)
     current: str = ""                        # last thing being processed (for UI)
+    reused: int = 0                          # words taken from the HSK audio bank
 
 
 JOBS: dict[str, Job] = {}
@@ -197,6 +207,7 @@ async def get_job(job_id: str, request: Request) -> JSONResponse:
         "total": job.total,
         "done": job.done,
         "current": job.current,
+        "reused": job.reused,
         "error": job.error,
         "filename": job.result_filename,
     })
@@ -234,34 +245,45 @@ def _resolve_api_key(user_key: str | None) -> str:
 
 # ----- word-list job -----
 
-@app.post("/api/words")
-async def start_words_job(
-    request: Request,
-    file: UploadFile = File(...),
-    voice: str = Form("Serena"),
-    model: str = Form(MODEL_DEFAULT),
-    speed: float = Form(1.0),
-    tail_pad: float = Form(0.3),
-    throttle_seconds: float = Form(1.0),
-    api_key: str = Form(""),
-) -> JSONResponse:
-    _require_auth(request)
-    _prune_old_jobs()
-
-    raw = (await file.read()).decode("utf-8-sig", errors="replace")
-    words = []
+def _parse_words(raw: str) -> list[str]:
+    words: list[str] = []
     seen = set()
-    for line in raw.splitlines():
+    for line in raw.replace("\r", "\n").splitlines():
         w = line.strip()
         if not w or w in seen:
             continue
         seen.add(w)
         words.append(w)
+    return words
+
+
+@app.post("/api/words")
+async def start_words_job(
+    request: Request,
+    file: UploadFile | None = File(None),
+    text: str = Form(""),
+    voice: str = Form("Serena"),
+    model: str = Form(MODEL_DEFAULT),
+    speed: float = Form(1.0),
+    tail_pad: float = Form(0.3),
+    throttle_seconds: float = Form(1.0),
+    reuse_bank: bool = Form(False),
+    api_key: str = Form(""),
+) -> JSONResponse:
+    _require_auth(request)
+    _prune_old_jobs()
+
+    raw = text or ""
+    stem = "words"
+    if file is not None and file.filename:
+        raw = (await file.read()).decode("utf-8-sig", errors="replace")
+        stem = Path(file.filename).stem
+    words = _parse_words(raw)
     if not words:
-        raise HTTPException(status_code=400, detail="no words in file")
+        raise HTTPException(status_code=400, detail="no words given")
 
     job = Job(id=uuid.uuid4().hex, kind="words", total=len(words))
-    job.result_filename = f"{Path(file.filename or 'words').stem}_mp3.zip"
+    job.result_filename = f"{stem}_mp3.zip"
     with JOBS_LOCK:
         JOBS[job.id] = job
 
@@ -274,9 +296,31 @@ async def start_words_job(
         job.status = "running"
         try:
             buf = io.BytesIO()
+            manifest = io.StringIO()
+            rows = csv.writer(manifest)
+            rows.writerow(["word", "file", "source", "pinyin", "english"])
+            used: set[str] = set()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
                 for word in words:
                     job.current = word
+                    # A word already in the HSK bank is re-used as-is: same
+                    # recording as the old pack, no TTS call, no throttle wait.
+                    hit = None
+                    if reuse_bank:
+                        try:
+                            hit = db.find_audio_by_chinese(word)
+                        except Exception:
+                            hit = None
+                    if hit:
+                        name = db.audio_filename(word, hit["pinyin"], used)
+                        zf.writestr(name, hit["audio"])
+                        source = f"bank (HSK{hit['level']})"
+                        if hit.get("readings", 1) > 1:
+                            source += f" — {hit['readings']} readings, check"
+                        rows.writerow([word, name, source, hit["pinyin"], hit["english"]])
+                        job.reused += 1
+                        job.done += 1
+                        continue
                     try:
                         mp3 = build_segment(
                             pieces=[(word, voice)],
@@ -287,15 +331,19 @@ async def start_words_job(
                             repeat=1,
                             tail_pad=tail_pad,
                         )
-                        zf.writestr(f"{_safe_filename(word)}.mp3", mp3)
+                        name = db.audio_filename(word, "", used)
+                        zf.writestr(name, mp3)
+                        rows.writerow([word, name, f"{model} / {voice}", "", ""])
                     except Exception as e:
                         zf.writestr(
                             f"_errors/{_safe_filename(word)}.txt",
                             f"Failed: {e}\n",
                         )
+                        rows.writerow([word, "", f"FAILED: {e}", "", ""])
                     job.done += 1
                     if throttle_seconds > 0:
                         time.sleep(throttle_seconds)
+                zf.writestr("manifest.csv", manifest.getvalue())
             job.result_bytes = buf.getvalue()
             job.status = "done"
             job.current = ""
@@ -322,6 +370,80 @@ class RegenBody(BaseModel):
     speed: float = 1.0
     tail_pad: float = 0.3
     api_key: str = ""
+
+
+class _ZipSink(io.RawIOBase):
+    """Write-only sink whose bytes are drained straight to the client, so the
+    audio pack streams out of Mongo instead of being built in the dyno's RAM
+    (the whole bank is ~100 MB; the free plan has 512 MB). Deliberately not
+    seekable — ZipFile then emits data descriptors and never rewinds."""
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b) -> int:
+        self._buf += b
+        return len(b)
+
+    def drain(self) -> bytes:
+        chunk = bytes(self._buf)
+        del self._buf[:]
+        return chunk
+
+
+def _zip_stream(entries):
+    """entries: iterable of (name, bytes) → generator of zip chunks."""
+    sink = _ZipSink()
+    # mp3 is already compressed: STORED keeps a 100 MB pack CPU-free.
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+            chunk = sink.drain()
+            if chunk:
+                yield chunk
+    yield sink.drain()
+
+
+@app.get("/api/hsk/counts")
+async def hsk_counts(request: Request) -> JSONResponse:
+    _require_auth(request)
+    return JSONResponse({"counts": {lv: db.count_level_words(lv) for lv in db.list_levels()}})
+
+
+@app.get("/api/hsk/pack")
+async def hsk_pack(request: Request, levels: str = "1,2,3,4,5,6") -> Response:
+    """The existing HSK 1-6 word audio, zipped: HSK<level>/<hanzi>.mp3 plus a
+    manifest.csv. Nothing is generated here — it is the bank as it stands."""
+    _require_auth(request)
+    valid = db.list_levels()
+    wanted = [l.strip() for l in levels.split(",") if l.strip() in valid]
+    if not wanted:
+        raise HTTPException(status_code=400, detail="no valid levels")
+
+    def entries():
+        manifest = io.StringIO()
+        rows = csv.writer(manifest)
+        rows.writerow(["level", "chinese", "pinyin", "english", "indonesian", "file"])
+        for level in wanted:
+            used: set[str] = set()
+            for r in db.iter_level_audio(level):
+                if not r["audio"]:
+                    continue
+                name = f"HSK{level}/" + db.audio_filename(r["chinese"], r["pinyin"], used)
+                rows.writerow([level, r["chinese"], r["pinyin"], r["english"],
+                               r["indonesian"], name])
+                yield name, r["audio"]
+        yield "manifest.csv", manifest.getvalue().encode("utf-8-sig")
+
+    span = f"HSK{wanted[0]}" if len(wanted) == 1 else f"HSK{wanted[0]}-{wanted[-1]}"
+    return StreamingResponse(
+        _zip_stream(entries()),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{span}-mp3.zip"'},
+    )
 
 
 @app.get("/api/hsk/levels")

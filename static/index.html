@@ -16,6 +16,7 @@
     <nav class="tabs">
       <button class="tab active" data-tab="words">Words → MP3 folder</button>
       <button class="tab" data-tab="exam">HSK Exam Excel → audio pack</button>
+      <button class="tab" data-tab="pack">HSK audio pack</button>
       <button class="tab" data-tab="hsk">HSK Browser</button>
       <button class="tab" data-tab="fish">Fish Studio</button>
       <button class="tab" data-tab="image">Image Studio</button>
@@ -27,13 +28,23 @@
     <section class="panel" id="panel-words">
       <h2>Word list → folder of MP3s</h2>
       <p class="muted">
-        Upload a <code>.txt</code> file with one word/phrase per line.
-        Each becomes a separate <code>.mp3</code>. Download is a ZIP.
+        One word/phrase per line — paste them below or upload a <code>.txt</code>.
+        Each becomes a separate <code>.mp3</code>; the download is a ZIP with a
+        <code>manifest.csv</code> listing where every file came from.
       </p>
 
       <form id="form-words" class="form">
-        <label>Word file (.txt)
-          <input type="file" name="file" accept=".txt,text/plain" required>
+        <label class="full">Paste words (one per line)
+          <textarea name="text" id="w-text" rows="8" placeholder="你好&#10;学习&#10;谢谢"></textarea>
+        </label>
+        <label>…or upload a word file (.txt)
+          <input type="file" name="file" accept=".txt,text/plain">
+        </label>
+        <label class="check">
+          <input type="checkbox" name="reuse_bank" id="w-reuse" value="true" checked>
+          Reuse the HSK audio bank — a word we already have (HSK 1–6) is copied
+          from the existing pack instead of being re-generated, so old and new
+          files stay the same voice.
         </label>
 
         <div class="grid">
@@ -140,6 +151,26 @@
     </section>
 
     <!-- ================= HSK BROWSER TAB ================= -->
+    <!-- ================= HSK AUDIO PACK TAB ================= -->
+    <section class="panel" id="panel-pack" hidden>
+      <h2>HSK audio pack (existing words)</h2>
+      <p class="muted">
+        Every HSK 1–6 word we already have audio for, as one ZIP:
+        <code>HSK&lt;level&gt;/&lt;hanzi&gt;.mp3</code> plus a
+        <code>manifest.csv</code> (hanzi, pinyin, English, Indonesian, filename).
+        Nothing is generated here — for words outside this bank use the
+        <b>Word list → MP3</b> tab.
+      </p>
+
+      <div class="levels" id="pack-levels"></div>
+      <p class="muted" id="pack-count">—</p>
+      <button id="pack-dl" class="button">Download ZIP</button>
+      <p class="muted">
+        All six levels together are 4,472 files / ~176&nbsp;MB, zipped while it
+        downloads — the browser may show no size for the first few seconds.
+      </p>
+    </section>
+
     <section class="panel" id="panel-hsk" hidden>
       <h2>HSK Browser</h2>
       <p class="muted">
