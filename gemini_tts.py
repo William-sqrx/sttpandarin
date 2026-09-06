@@ -31,6 +31,29 @@ VOICES = [VOICE_FEMALE, VOICE_MALE]
 HANZI_RE = re.compile(r"[一-鿿]")
 ATTEMPTS = 4
 
+MODELS = {MODEL_DEFAULT, "gemini-2.5-pro-tts"}
+# The qwen roster this app used to speak with. A browser holding a cached copy
+# of the old page still posts one of these names, and Cloud TTS answers 400
+# "Voice 'Serena' does not exist" for every word in the job — which is what a
+# user sees as "the app is broken". Map the old names onto the two real voices
+# by gender instead, and let an unknown name be the female one.
+LEGACY_MALE_VOICES = {
+    "ethan", "neil", "aiden", "ryan", "nofish", "kai", "moon", "andre",
+    "vincent", "eldric sage", "arthur", "pip", "dylan", "marcus", "rocky",
+}
+
+
+def normalize_voice(voice: str) -> str:
+    v = (voice or "").strip()
+    if v in VOICES:
+        return v
+    return VOICE_MALE if v.lower() in LEGACY_MALE_VOICES else VOICE_FEMALE
+
+
+def normalize_model(model: str) -> str:
+    m = (model or "").strip()
+    return m if m in MODELS else MODEL_DEFAULT
+
 _SESSION = None
 _SESSION_LOCK = threading.Lock()
 
@@ -86,8 +109,8 @@ def synthesize(text: str, voice: str = VOICE_FEMALE, model: str = MODEL_DEFAULT)
         "input": {"text": text},
         "voice": {
             "languageCode": language_for(text),
-            "name": voice or VOICE_FEMALE,
-            "model_name": model or MODEL_DEFAULT,
+            "name": normalize_voice(voice),
+            "model_name": normalize_model(model),
         },
         "audioConfig": {"audioEncoding": "LINEAR16"},
     }

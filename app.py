@@ -47,6 +47,7 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import BaseModel
 
 import db
+import gemini_tts
 from excel_parser import parse_instructions, parse_questions
 from pinyin_util import annotate_with_pinyin, pinyin_options
 from tts import (
@@ -350,7 +351,10 @@ async def start_words_job(
                         )
                         name = db.audio_filename(word, "", used)
                         zf.writestr(name, mp3)
-                        rows.writerow([word, name, f"{model} / {voice}", "", ""])
+                        # what actually spoke it, not what a stale form posted
+                        rows.writerow([word, name,
+                                       f"{gemini_tts.normalize_model(model)} / {gemini_tts.normalize_voice(voice)}",
+                                       "", ""])
                     except Exception as e:
                         zf.writestr(
                             f"_errors/{_safe_filename(word)}.txt",
