@@ -6,7 +6,9 @@ services:
     envVars:
       - key: APP_PASSWORD
         sync: false
-      - key: DASHSCOPE_API_KEY
+      # Service account for Cloud Text-to-Speech (the Gemini Aoede/Charon
+      # voices). Raw JSON or base64; API keys are rejected by that API.
+      - key: GOOGLE_TTS_CREDENTIALS_JSON
         sync: false
       # Google AI Studio API key (Veo fish anims + Gemini image gen). Set this
       # in the Render dashboard to the key for the wondergirlll127 account.

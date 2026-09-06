@@ -49,7 +49,17 @@ from pydantic import BaseModel
 import db
 from excel_parser import parse_instructions, parse_questions
 from pinyin_util import annotate_with_pinyin, pinyin_options
-from tts import FEMALE_VOICES, MALE_VOICES, MODEL_DEFAULT, TTSError, build_segment, synthesize_piece_mp3
+from tts import (
+    FEMALE_VOICES,
+    MALE_VOICES,
+    MODEL_DEFAULT,
+    TTSError,
+    build_segment,
+    synthesize_piece_mp3,
+)
+
+VOICE_DEFAULT = FEMALE_VOICES[0]   # Aoede — the app's female voice
+VOICE_MALE_DEFAULT = MALE_VOICES[0]  # Charon
 
 APP_PASSWORD = os.getenv("APP_PASSWORD", "chinesely")
 FISH_PASSWORD = os.getenv("FISH_PASSWORD", "michelle")
@@ -199,7 +209,7 @@ async def defaults(request: Request) -> JSONResponse:
         "female_voices": FEMALE_VOICES,
         "male_voices": MALE_VOICES,
         "model": MODEL_DEFAULT,
-        "has_api_key": bool(os.getenv("DASHSCOPE_API_KEY", "").strip()),
+        "has_api_key": True,   # Cloud TTS auths with the server's service account
     })
 
 
@@ -243,13 +253,6 @@ def _safe_filename(s: str, max_len: int = 80) -> str:
     return s[:max_len] or "untitled"
 
 
-def _resolve_api_key(user_key: str | None) -> str:
-    key = (user_key or "").strip() or os.getenv("DASHSCOPE_API_KEY", "").strip()
-    if not key:
-        raise TTSError("No DASHSCOPE_API_KEY provided (server has no default)")
-    return key
-
-
 # ----- word-list job -----
 
 def _parse_words(raw: str) -> list[str]:
@@ -269,13 +272,12 @@ async def start_words_job(
     request: Request,
     file: UploadFile | None = File(None),
     text: str = Form(""),
-    voice: str = Form("Serena"),
+    voice: str = Form(VOICE_DEFAULT),
     model: str = Form(MODEL_DEFAULT),
     speed: float = Form(1.0),
     tail_pad: float = Form(0.3),
     throttle_seconds: float = Form(1.0),
     reuse_bank: bool = Form(False),
-    api_key: str = Form(""),
 ) -> JSONResponse:
     _require_auth(request)
     _prune_old_jobs()
@@ -293,11 +295,6 @@ async def start_words_job(
     job.result_filename = f"{stem}_mp3.zip"
     with JOBS_LOCK:
         JOBS[job.id] = job
-
-    try:
-        key = _resolve_api_key(api_key)
-    except TTSError as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
     def worker() -> None:
         job.status = "running"
@@ -332,7 +329,6 @@ async def start_words_job(
                         mp3 = build_segment(
                             pieces=[(word, voice)],
                             model=model,
-                            api_key=key,
                             speed=speed,
                             gap_between_speakers=0,
                             repeat=1,
@@ -372,11 +368,10 @@ class WordEditBody(BaseModel):
 
 class RegenBody(BaseModel):
     pinyin: str | None = None   # optional override: saved + used as hint for TTS
-    voice: str = "Serena"
+    voice: str = VOICE_DEFAULT
     model: str = MODEL_DEFAULT
     speed: float = 1.0
     tail_pad: float = 0.3
-    api_key: str = ""
 
 
 class _ZipSink(io.RawIOBase):
@@ -524,11 +519,6 @@ async def hsk_word_regenerate(
     request: Request,
 ) -> JSONResponse:
     _require_auth(request)
-    try:
-        key = _resolve_api_key(body.api_key)
-    except TTSError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
     word = db.get_word(word_id)
     if not word or not word["chinese"]:
         raise HTTPException(status_code=404, detail="word not found")
@@ -547,7 +537,6 @@ async def hsk_word_regenerate(
             text=text,
             voice=body.voice,
             model=body.model,
-            api_key=key,
             speed=body.speed,
             tail_pad_seconds=body.tail_pad,
         )
@@ -572,8 +561,8 @@ async def hsk_word_regenerate(
 async def start_exam_job(
     request: Request,
     file: UploadFile = File(...),
-    female_voice: str = Form("Serena"),
-    male_voice: str = Form("Ethan"),
+    female_voice: str = Form(VOICE_DEFAULT),
+    male_voice: str = Form(VOICE_MALE_DEFAULT),
     model: str = Form(MODEL_DEFAULT),
     speed: float = Form(1.0),
     tail_pad: float = Form(0.3),
@@ -584,7 +573,6 @@ async def start_exam_job(
     part4_repeat: int = Form(1),
     throttle_seconds: float = Form(1.0),
     include_instructions: bool = Form(True),
-    api_key: str = Form(""),
 ) -> JSONResponse:
     _require_auth(request)
     _prune_old_jobs()
@@ -610,11 +598,6 @@ async def start_exam_job(
     with JOBS_LOCK:
         JOBS[job.id] = job
 
-    try:
-        key = _resolve_api_key(api_key)
-    except TTSError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
     def worker() -> None:
         job.status = "running"
         try:
@@ -637,7 +620,6 @@ async def start_exam_job(
                             mp3 = build_segment(
                                 pieces=pieces,
                                 model=model,
-                                api_key=key,
                                 speed=speed,
                                 gap_between_speakers=gap_between_speakers,
                                 repeat=1,
@@ -649,7 +631,6 @@ async def start_exam_job(
                             mp3 = build_segment(
                                 pieces=pieces,
                                 model=model,
-                                api_key=key,
                                 speed=speed,
                                 gap_between_speakers=gap_between_speakers,
                                 repeat=max(1, part3_repeat),
@@ -661,7 +642,6 @@ async def start_exam_job(
                             mp3 = build_segment(
                                 pieces=pieces,
                                 model=model,
-                                api_key=key,
                                 speed=speed,
                                 gap_between_speakers=gap_between_speakers,
                                 repeat=max(1, part4_repeat),
@@ -686,7 +666,6 @@ async def start_exam_job(
                         mp3 = build_segment(
                             pieces=[(ins.text, female_voice)],
                             model=model,
-                            api_key=key,
                             speed=speed,
                             gap_between_speakers=0,
                             repeat=1,

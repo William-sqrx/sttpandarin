@@ -31,6 +31,7 @@
         One word/phrase per line — paste them below or upload a <code>.txt</code>.
         Each becomes a separate <code>.mp3</code>; the download is a ZIP with a
         <code>manifest.csv</code> listing where every file came from.
+        Spoken by the app's own Gemini voices — Aoede (female), Charon (male).
       </p>
 
       <form id="form-words" class="form">
@@ -41,18 +42,16 @@
           <input type="file" name="file" accept=".txt,text/plain">
         </label>
         <label class="check">
-          <input type="checkbox" name="reuse_bank" id="w-reuse" value="true" checked>
-          Reuse the HSK audio bank — a word we already have (HSK 1–6) is copied
-          from the existing pack instead of being re-generated, so old and new
-          files stay the same voice.
+          <input type="checkbox" name="reuse_bank" id="w-reuse" value="true">
+          Re-use the HSK audio bank — a word already in HSK 1–6 is copied from the
+          existing pack instead of being generated again. Note those older files
+          were recorded with a different voice, so leave this OFF for an
+          all-Gemini pack. The zip's manifest says which file came from where.
         </label>
 
         <div class="grid">
-          <label>Voice
+          <label>Voice <span class="muted">(Gemini)</span>
             <select name="voice" id="w-voice"></select>
-          </label>
-          <label>Model
-            <input name="model" value="qwen3-tts-flash">
           </label>
           <label>Speed <span class="muted">(0.5–2.0)</span>
             <input name="speed" type="number" step="0.05" min="0.5" max="2.0" value="1.0">
@@ -62,9 +61,6 @@
           </label>
           <label>Throttle between calls (s)
             <input name="throttle_seconds" type="number" step="0.1" min="0" value="1.0">
-          </label>
-          <label>DashScope API key <span class="muted" id="w-key-hint"></span>
-            <input name="api_key" type="password" autocomplete="off" placeholder="leave blank to use server default">
           </label>
         </div>
 
@@ -100,9 +96,6 @@
           <label>Male voice
             <select name="male_voice" id="e-male"></select>
           </label>
-          <label>Model
-            <input name="model" value="qwen3-tts-flash">
-          </label>
           <label>Speed <span class="muted">(0.5–2.0)</span>
             <input name="speed" type="number" step="0.05" min="0.5" max="2.0" value="1.0">
           </label>
@@ -135,9 +128,6 @@
             </select>
           </label>
 
-          <label class="full">DashScope API key <span class="muted" id="e-key-hint"></span>
-            <input name="api_key" type="password" autocomplete="off" placeholder="leave blank to use server default">
-          </label>
         </div>
 
         <button type="submit">Generate exam audio pack</button>

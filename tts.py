@@ -1,36 +1,32 @@
-"""qwen-tts synthesis + ffmpeg post-processing (speed, padding, concat).
+"""Cloud TTS (Gemini voices) synthesis + ffmpeg post-processing (speed, padding, concat).
 
-Anti-clip strategy: qwen-tts truncates the final syllable on short inputs
-("你好" can render as just "你"). We append a throwaway filler phrase so the
-target text is no longer last, then detect the silence gap between the text and
-the filler and cut the audio there. For longer sentences with internal commas
-we pick the *longest* silence rather than the first one, which reliably
-corresponds to the pre-filler gap (a sentence-ending period pause + the
-filler's leading comma pause merged).
+Engine note (Sep 2026): qwen is gone from this app — every clip is now spoken
+by the same two Gemini voices the phone app uses, **Aoede** (female) and
+**Charon** (male), through Cloud Text-to-Speech (see gemini_tts.py).
+
+That also retired the anti-clip filler this module used to need. qwen-tts
+truncated the last syllable of a short input, so a throwaway phrase was
+appended and cut back off at the silence. Cloud TTS is a speech API, not a
+chat model: it says a bare word correctly, so a clip now only needs its
+leading silence trimmed.
 """
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-import dashscope
-import requests
-from dashscope.audio.qwen_tts import SpeechSynthesizer
+import gemini_tts
+from gemini_tts import GeminiTTSError
 
-dashscope.api_key = os.getenv("DASHSCOPE_API_KEY", "")
+MODEL_DEFAULT = gemini_tts.MODEL_DEFAULT
+FEMALE_VOICES = [gemini_tts.VOICE_FEMALE]
+MALE_VOICES = [gemini_tts.VOICE_MALE]
 
-MODEL_DEFAULT = "qwen3-tts-flash"
-FEMALE_VOICES = ["Cherry", "Serena", "Chelsie"]
-MALE_VOICES = ["Ethan", "Neil"]
-
-TTS_FILLER = "，再见。"
-SILENCE_NOISE_DB = "-30dB"
-SILENCE_MIN_DUR = "0.15"
-CUT_BUFFER_SECONDS = 0.15
+# Cloud TTS pads roughly 0.2s of silence in front of every clip.
+LEAD_SILENCE_DB = "-40dB"
 
 
 class TTSError(RuntimeError):
@@ -44,115 +40,64 @@ def _require_ffmpeg() -> None:
         raise TTSError("ffmpeg not installed on server")
 
 
-def synthesize_raw(text: str, voice: str, model: str, api_key: str) -> bytes:
-    """One qwen-tts call. Returns WAV bytes."""
-    if not api_key:
-        raise TTSError("DASHSCOPE_API_KEY is not set")
-    response = SpeechSynthesizer.call(
-        model=model,
-        api_key=api_key,
-        text=text,
-        voice=voice,
-    )
-    status = getattr(response, "status_code", 200)
-    if status != 200:
-        raise TTSError(f"qwen-tts error {status}: {response.message}", status_code=status)
-    url = response.output.audio["url"]
-    wav_bytes = requests.get(url, timeout=60).content
-    if not wav_bytes:
-        raise TTSError("empty audio from qwen-tts")
-    return wav_bytes
+def synthesize_raw(text: str, voice: str, model: str, api_key: str = "") -> bytes:
+    """One Cloud TTS call. Returns WAV bytes. `api_key` is accepted and ignored:
+    this API takes a service account, and rejects keys outright."""
+    try:
+        return gemini_tts.synthesize(text, voice=voice, model=model)
+    except GeminiTTSError as e:
+        raise TTSError(str(e), status_code=e.status_code)
 
 
 def synthesize_with_retry(
     text: str,
     voice: str,
     model: str,
-    api_key: str,
+    api_key: str = "",
     max_retries: int = 4,
     rate_limit_backoff: int = 20,
 ) -> bytes:
-    rl_attempt = 0
+    # gemini_tts already paces its own 429s; this stays as the outer net for
+    # anything that slips through a whole attempt cycle.
     other_attempt = 0
     while True:
         try:
             return synthesize_raw(text, voice, model, api_key)
         except TTSError as e:
-            is_rate = e.status_code == 429 or "429" in str(e)
-            if is_rate:
-                rl_attempt += 1
-                wait = min(rate_limit_backoff * (2 ** (rl_attempt - 1)), 300)
-                time.sleep(wait)
-                continue
+            if e.status_code in (400, 401, 403, 404):
+                raise
             other_attempt += 1
             if other_attempt >= max_retries:
                 raise
-            time.sleep(2 * other_attempt)
-
-
-def _find_cut_point(wav_path: Path) -> float | None:
-    """Return the timestamp at which to cut the filler off.
-
-    Strategy: among all silences detected after t>0, pick the *longest*. That
-    one is almost always the gap between the user's text (ending with a natural
-    pause) and the filler's leading comma pause, which merge into a single
-    prolonged silence.
-    """
-    result = subprocess.run(
-        [
-            "ffmpeg", "-hide_banner", "-nostats", "-i", str(wav_path),
-            "-af", f"silencedetect=noise={SILENCE_NOISE_DB}:d={SILENCE_MIN_DUR}",
-            "-f", "null", "-",
-        ],
-        capture_output=True, text=True,
-    )
-    starts = [float(m) for m in re.findall(r"silence_start:\s*(-?[\d.]+)", result.stderr)]
-    durs = [float(m) for m in re.findall(r"silence_duration:\s*([\d.]+)", result.stderr)]
-    silences = [(s, d) for s, d in zip(starts, durs) if s > 0]
-    if not silences:
-        return None
-    return max(silences, key=lambda sd: sd[1])[0]
+            time.sleep(rate_limit_backoff if e.status_code == 429 else 2 * other_attempt)
 
 
 def synthesize_piece_mp3(
     text: str,
     voice: str,
     model: str,
-    api_key: str,
     speed: float = 1.0,
     tail_pad_seconds: float = 0.3,
     bitrate: str = "192k",
 ) -> bytes:
-    """Synthesize one text piece. Appends filler + cuts it off so the
-    target text is never truncated at the end. Applies speed + pad.
-    """
+    """Synthesize one text piece: trim the leading silence, apply speed + pad."""
     _require_ffmpeg()
-    wav_bytes = synthesize_with_retry(text + TTS_FILLER, voice, model, api_key)
+    wav_bytes = synthesize_with_retry(text, voice, model)
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as src, \
          tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as dst:
         src_path, dst_path = Path(src.name), Path(dst.name)
         src.write(wav_bytes)
     try:
-        cut_at = _find_cut_point(src_path)
-        # -t must be an INPUT option (before -i) so ffmpeg trims the raw WAV
-        # first and then runs atempo/apad on the trimmed audio. Placing -t
-        # after -i makes it cap the OUTPUT duration, which cuts off the final
-        # syllable whenever speed < 1.0 (atempo stretches the audio past the
-        # cap) and also discards everything apad adds. That's the bug users
-        # reported where tail_pad had no effect and "shàngkè" rendered as
-        # "shàngk".
-        cmd = ["ffmpeg", "-loglevel", "error", "-y"]
-        if cut_at is not None:
-            cmd += ["-t", f"{cut_at + CUT_BUFFER_SECONDS:.3f}"]
-        cmd += ["-i", str(src_path)]
-        filters = []
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", str(src_path)]
+        # Trim the ~0.2s Cloud TTS leaves in front, then speed, then pad. Order
+        # matters: padding before atempo would be stretched along with the word.
+        filters = [f"silenceremove=start_periods=1:start_threshold={LEAD_SILENCE_DB}:start_silence=0.02"]
         if abs(speed - 1.0) > 1e-3:
             filters.append(f"atempo={speed}")
         if tail_pad_seconds > 0:
             filters.append(f"apad=pad_dur={tail_pad_seconds}")
-        if filters:
-            cmd += ["-af", ",".join(filters)]
+        cmd += ["-af", ",".join(filters)]
         cmd += ["-ab", bitrate, str(dst_path)]
         subprocess.run(cmd, check=True)
         return dst_path.read_bytes()
@@ -210,7 +155,6 @@ def concat_mp3(segments: list[bytes], bitrate: str = "192k") -> bytes:
 def build_segment(
     pieces: list[tuple[str, str]],
     model: str,
-    api_key: str,
     speed: float,
     gap_between_speakers: float,
     repeat: int = 1,
@@ -225,7 +169,7 @@ def build_segment(
         if not text.strip():
             continue
         mp3 = synthesize_piece_mp3(
-            text, voice, model, api_key,
+            text, voice, model,
             speed=speed, tail_pad_seconds=tail_pad,
         )
         rendered.append(mp3)

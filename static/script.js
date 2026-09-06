@@ -30,16 +30,12 @@
       el.appendChild(o);
     });
   };
-  fill("w-voice", [...defaults.female_voices, ...defaults.male_voices], "Serena");
-  fill("e-female", defaults.female_voices, "Serena");
-  fill("e-male", defaults.male_voices, "Ethan");
-  fill("h-voice", ["Cherry"], "Cherry");
-
-  const keyHint = defaults.has_api_key
-    ? "(server has default — leave blank)"
-    : "(required — server has no default)";
-  document.getElementById("w-key-hint").textContent = keyHint;
-  document.getElementById("e-key-hint").textContent = keyHint;
+  // Two voices, the same pair the phone app speaks with: Aoede / Charon.
+  const female = defaults.female_voices[0], male = defaults.male_voices[0];
+  fill("w-voice", [...defaults.female_voices, ...defaults.male_voices], female);
+  fill("e-female", defaults.female_voices, female);
+  fill("e-male", defaults.male_voices, male);
+  fill("h-voice", [...defaults.female_voices, ...defaults.male_voices], female);
 
   // Generic job submit + poll
   async function submitJob(endpoint, form, progressEl, barEl, statusEl, dlEl) {

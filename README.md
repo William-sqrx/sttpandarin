@@ -1,12 +1,17 @@
 # Chinesely TTS webapp
 
-Password-gated web UI that wraps Alibaba DashScope `qwen-tts`. Three features:
+Password-gated web UI over **Cloud Text-to-Speech with the Gemini TTS voices** —
+the same two the phone app speaks with, **Aoede** (female) and **Charon** (male).
+(qwen was removed in Sep 2026; nothing here calls DashScope any more.) Four features:
 
 1. **Words → MP3 folder**: upload a `.txt` file (one word/phrase per line), get a ZIP of `<word>.mp3` files.
 2. **HSK Exam Excel → audio pack**: upload an `.xlsx` following the HSK listening layout (5 papers × 20 rows, parts 1–4) and an optional `Exam Instructions` sheet. Returns a ZIP organized as `Paper N/PartX/Q##.mp3` plus `Instructions/I##.mp3`.
-3. **HSK Browser**: pick an HSK level and lesson from MongoDB (`HelloGuru.newlessons`), play each word's audio, edit pinyin/meaning, and regenerate audio. Writes back to `newlessons.newWords[].audioBlob` and syncs matching docs in the flat `words` collection. Requires `MONGODB_URI`.
+3. **HSK audio pack**: download the audio we already hold for HSK 1–6 as one ZIP — `HSK<level>/<hanzi>.mp3` plus a `manifest.csv`. Streamed straight out of Mongo, so the ~176 MB never lands in the dyno's memory.
+4. **HSK Browser**: pick an HSK level and lesson from MongoDB (`HelloGuru.newlessons`), play each word's audio, edit pinyin/meaning, and regenerate audio. Writes back to `newlessons.newWords[].audioBlob` and syncs matching docs in the flat `words` collection. Requires `MONGODB_URI`.
 
-All TTS settings (voices, speed, pauses, repetition counts, model, throttle, API key override) are exposed in the UI.
+All TTS settings (voice, speed, pauses, repetition counts, throttle) are exposed in
+the UI. The word-list tab can also **re-use the existing HSK audio** instead of
+re-synthesising a word we already have.
 
 ---
 
@@ -17,7 +22,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 export APP_PASSWORD="pick-a-password"
-export DASHSCOPE_API_KEY="sk-..."
+export GOOGLE_TTS_CREDENTIALS_JSON="$(base64 < service-account.json)"  # or leave unset to use ADC
 export MONGODB_URI="mongodb+srv://..."   # needed for the HSK Browser tab
 # (optional) export MONGODB_DB="HelloGuru"
 # (optional) export SESSION_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
@@ -37,7 +42,9 @@ You need `ffmpeg` on your PATH: `brew install ffmpeg`.
 2. On https://dashboard.render.com → **New +** → **Blueprint** → pick the repo → Render reads [`render.yaml`](render.yaml) automatically.
 3. On the Environment screen, set:
    - `APP_PASSWORD` — what users type to log in
-   - `DASHSCOPE_API_KEY` — your Alibaba DashScope key (server default; UI users can also paste their own)
+   - `GOOGLE_TTS_CREDENTIALS_JSON` — the Cloud TTS service account, raw JSON or base64
+     (base64 is safer: the private key's newlines truncate a raw blob on a dotenv line).
+     Cloud TTS is OAuth-only — an API key is rejected with "API keys are not supported by this API".
    - `SESSION_SECRET` is auto-generated
 4. Deploy. First build pulls the Python + ffmpeg image (~3 min). After that, cold starts are ~30 s on the free plan.
 5. URL will be `https://chinesely-tts.onrender.com` (or similar). Share that link + the `APP_PASSWORD` with whoever should have access.
