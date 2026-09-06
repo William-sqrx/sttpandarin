@@ -75,6 +75,20 @@ app = FastAPI(title="Chinesely TTS")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+# The UI is a handful of static files served straight off disk, and a browser
+# that heuristically caches them keeps showing a version of the page that no
+# longer matches the API — the "Model: qwen3-tts-flash" box lived on in cached
+# HTML for a day after it was deleted. Revalidate every load; ETag still makes
+# an unchanged file a 304.
+@app.middleware("http")
+async def _revalidate_ui(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static") or path.endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 # ----- auth helpers -----
 
 def _is_authed(request: Request) -> bool:

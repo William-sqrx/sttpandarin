@@ -20,12 +20,15 @@
 
   // Populate voice dropdowns from server defaults
   const defaults = await fetch("/api/defaults").then(r => r.json());
+  // Two voices, and the only thing anyone picks between them is the gender —
+  // so that is what the dropdown says. The Gemini voice name stays the value.
+  const VOICE_LABEL = { Aoede: "Female", Charon: "Male" };
   const fill = (id, opts, selected) => {
     const el = document.getElementById(id);
     el.innerHTML = "";
     opts.forEach(v => {
       const o = document.createElement("option");
-      o.value = v; o.textContent = v;
+      o.value = v; o.textContent = VOICE_LABEL[v] || v;
       if (v === selected) o.selected = true;
       el.appendChild(o);
     });
